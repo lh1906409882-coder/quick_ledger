@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 暂定图标：白色超椭圆 + 一道略微上扬的粗线（"一笔"）。名字和图标待用户试用后定 -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#f1f2f4"/></linearGradient>
+  </defs>
+  <path d="M256 0C460 0 512 52 512 256S460 512 256 512 0 460 0 256 52 0 256 0Z" fill="url(#g)"/>
+  <path d="M136 292C200 270 300 252 376 246" fill="none" stroke="#111316" stroke-width="46" stroke-linecap="round"/>
+  <circle cx="376" cy="176" r="22" fill="#0a66d8"/>
+</svg>

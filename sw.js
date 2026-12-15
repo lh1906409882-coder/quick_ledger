@@ -1,0 +1,69 @@
+// 一笔的 service worker：离线可用 + 安卓"分享到一笔"。路径都相对于注册范围（GitHub Pages 在子目录下）
+const SHELL = "shell-v1";
+const BASE = new URL(self.registration.scope).pathname; // 例如 /quick_ledger/
+
+// 首页引用的 JS、CSS 一起缓存：只缓存首页的话，第一次断网打开会白屏（2026-12-14 测试发现）
+async function cacheShell(html) {
+  const assets = [...html.matchAll(/(?:src|href)="([^"]+\/assets\/[^"]+)"/g)].map((m) => m[1]);
+  const c = await caches.open(SHELL);
+  await c.addAll([BASE + "manifest.webmanifest", BASE + "icon-192.png", ...assets]);
+}
+
+self.addEventListener("install", (e) => {
+  e.waitUntil(
+    fetch(BASE).then(async (r) => {
+      await (await caches.open(SHELL)).put(BASE, r.clone());
+      await cacheShell(await r.text());
+    }),
+  );
+  self.skipWaiting();
+});
+
+self.addEventListener("activate", (e) => {
+  e.waitUntil(
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== SHELL && k !== "share").map((k) => caches.delete(k)))).then(() => self.clients.claim()),
+  );
+});
+
+async function share(req) {
+  const form = await req.formData();
+  const c = await caches.open("share");
+  const img = form.get("image");
+  if (img && typeof img !== "string") await c.put("/shared-image", new Response(img));
+  const text = [form.get("title"), form.get("text")].filter((x) => typeof x === "string" && x).join("\n");
+  if (text) await c.put("/shared-text", new Response(text));
+  return Response.redirect(BASE + "?share=1", 303);
+}
+
+self.addEventListener("fetch", (e) => {
+  const req = e.request;
+  const url = new URL(req.url);
+  if (url.origin !== location.origin || !url.pathname.startsWith(BASE)) return; // AI 接口、汇率、同域名下别的项目都不经过这里
+  if (req.method === "POST" && url.pathname === BASE + "share") return e.respondWith(share(req));
+  if (req.method !== "GET") return;
+  if (req.mode === "navigate") {
+    // 页面：先联网拿新的，断网用缓存
+    e.respondWith(
+      fetch(req)
+        .then((r) => {
+          // 新版本发布后，首页换了新的文件名，顺手缓存新文件。
+          // shortcut: 旧版本的文件不清理，缓存会随发布次数慢慢变大；哪天占用明显了再按版本清理
+          if (r.ok) {
+            const keep = r.clone(); // 先复制好：返回给页面的那份会被读走
+            const read = r.clone();
+            caches.open(SHELL).then((c) => c.put(BASE, keep)).then(() => read.text()).then(cacheShell).catch(() => {});
+          }
+          return r;
+        })
+        .catch(() => caches.match(BASE, { ignoreVary: true })),
+    );
+    return;
+  }
+  // 带哈希的静态文件永不变，缓存优先
+  e.respondWith(
+    // ignoreVary：脚本请求带 Origin 头、预缓存时不带，服务器回 Vary: Origin 时会对不上
+    caches.match(req, { ignoreVary: true }).then(
+      (hit) => hit || fetch(req).then((r) => (r.ok && caches.open(SHELL).then((c) => c.put(req, r.clone())), r)),
+    ),
+  );
+});
