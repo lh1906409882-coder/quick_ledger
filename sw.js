@@ -41,7 +41,8 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== location.origin || !url.pathname.startsWith(BASE)) return; // AI 接口、汇率、同域名下别的项目都不经过这里
   if (req.method === "POST" && url.pathname === BASE + "share") return e.respondWith(share(req));
   if (req.method !== "GET") return;
-  if (req.mode === "navigate") {
+  // 页面本身（含"有没有新版本"的检查）：先联网，断网用缓存。只有 /assets/ 下带哈希的文件走缓存优先
+  if (req.mode === "navigate" || url.pathname === BASE || url.pathname === BASE + "index.html") {
     // 页面：先联网拿新的，断网用缓存
     e.respondWith(
       fetch(req)
