@@ -60,11 +60,20 @@ self.addEventListener("fetch", (e) => {
     );
     return;
   }
-  // 带哈希的静态文件永不变，缓存优先
+  // 带哈希的静态文件永不变，缓存优先；抠图工具、语音模型（public/ 下，文件名带版本或模型名）也走这里，用过一次以后不用网
   e.respondWith(
     // ignoreVary：脚本请求带 Origin 头、预缓存时不带，服务器回 Vary: Origin 时会对不上
     caches.match(req, { ignoreVary: true }).then(
-      (hit) => hit || fetch(req).then((r) => (r.ok && caches.open(SHELL).then((c) => c.put(req, r.clone())), r)),
+      (hit) =>
+        hit ||
+        fetch(req).then((r) => {
+          // 必须在交给页面之前复制：页面一开始读，再复制就会失败（2026-12-22 发现，之前这里的缓存从没写进去过）
+          if (r.ok) {
+            const copy = r.clone();
+            caches.open(SHELL).then((c) => c.put(req, copy)).catch(() => {});
+          }
+          return r;
+        }),
     ),
   );
 });
