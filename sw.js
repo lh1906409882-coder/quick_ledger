@@ -9,13 +9,15 @@ async function cacheShell(html) {
   await c.addAll([BASE + "manifest.webmanifest", BASE + "icon-192.png", ...assets]);
 }
 
+/** 存首页和它用到的文件。先存文件，再换首页：存到一半断了，手上还是完整的旧版，不会打开是白的 */
+async function save(r) {
+  const page = r.clone();
+  await cacheShell(await r.text());
+  await (await caches.open(SHELL)).put(BASE, page);
+}
+
 self.addEventListener("install", (e) => {
-  e.waitUntil(
-    fetch(BASE).then(async (r) => {
-      await (await caches.open(SHELL)).put(BASE, r.clone());
-      await cacheShell(await r.text());
-    }),
-  );
+  e.waitUntil(fetch(BASE).then(save));
   self.skipWaiting();
 });
 
@@ -41,23 +43,19 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== location.origin || !url.pathname.startsWith(BASE)) return; // AI 接口、汇率、同域名下别的项目都不经过这里
   if (req.method === "POST" && url.pathname === BASE + "share") return e.respondWith(share(req));
   if (req.method !== "GET") return;
-  // 页面本身（含"有没有新版本"的检查）：先联网，断网用缓存。只有 /assets/ 下带哈希的文件走缓存优先
+  // 页面本身（含"有没有新版本"的检查）：先联网拿新的。断网、或者 3 秒还没回应（信号差），先用存好的那份；
+  // 网上的后来到了就存起来，下次打开用（2026-12-25：原来一直白屏等，12 秒才回就等 12 秒）。只有 /assets/ 下带哈希的文件走缓存优先
   if (req.mode === "navigate" || url.pathname === BASE || url.pathname === BASE + "index.html") {
-    // 页面：先联网拿新的，断网用缓存
-    e.respondWith(
-      fetch(req)
-        .then((r) => {
-          // 新版本发布后，首页换了新的文件名，顺手缓存新文件。
-          // shortcut: 旧版本的文件不清理，缓存会随发布次数慢慢变大；哪天占用明显了再按版本清理
-          if (r.ok) {
-            const keep = r.clone(); // 先复制好：返回给页面的那份会被读走
-            const read = r.clone();
-            caches.open(SHELL).then((c) => c.put(BASE, keep)).then(() => read.text()).then(cacheShell).catch(() => {});
-          }
-          return r;
-        })
-        .catch(() => caches.match(BASE, { ignoreVary: true })),
-    );
+    // 新版本发布后，首页换了新的文件名，顺手缓存新文件。
+    // shortcut: 旧版本的文件不清理，缓存会随发布次数慢慢变大；哪天占用明显了再按版本清理
+    let saving;
+    const online = fetch(req).then((r) => {
+      if (r.ok) saving = save(r.clone()); // 先复制好：返回给页面的那份会被读走
+      return r;
+    });
+    const saved = () => caches.match(BASE, { ignoreVary: true });
+    e.waitUntil(online.then(() => saving).catch(() => {}));
+    e.respondWith(Promise.race([online.catch(saved), new Promise((ok) => setTimeout(ok, 3000)).then(saved).then((r) => r || online)]));
     return;
   }
   // 带哈希的静态文件永不变，缓存优先；抠图工具、语音模型（public/ 下，文件名带版本或模型名）也走这里，用过一次以后不用网
