@@ -16,6 +16,18 @@ async function save(r) {
   await (await caches.open(SHELL)).put(BASE, page);
 }
 
+/** 删掉旧版本留下的程序文件（一版约 1.2MB）：从首页找起，它用到的、它用到的文件又用到的都留着。语音模型、抠图工具不在 /assets/ 下，不碰 */
+async function clean() {
+  const c = await caches.open(SHELL);
+  let left = (await c.keys()).filter((k) => k.url.includes("/assets/"));
+  for (let text = await (await c.match(BASE, { ignoreVary: true })).text(); text; ) {
+    const used = left.filter((k) => text.includes(k.url.split("/").pop()));
+    left = left.filter((k) => !used.includes(k));
+    text = (await Promise.all(used.map(async (k) => (await c.match(k, { ignoreVary: true })).text()))).join("");
+  }
+  await Promise.all(left.map((k) => c.delete(k, { ignoreVary: true })));
+}
+
 self.addEventListener("install", (e) => {
   e.waitUntil(fetch(BASE).then(save));
   self.skipWaiting();
@@ -46,16 +58,20 @@ self.addEventListener("fetch", (e) => {
   // 页面本身（含"有没有新版本"的检查）：先联网拿新的。断网、或者 3 秒还没回应（信号差），先用存好的那份；
   // 网上的后来到了就存起来，下次打开用（2026-12-25：原来一直白屏等，12 秒才回就等 12 秒）。只有 /assets/ 下带哈希的文件走缓存优先
   if (req.mode === "navigate" || url.pathname === BASE || url.pathname === BASE + "index.html") {
-    // 新版本发布后，首页换了新的文件名，顺手缓存新文件。
-    // shortcut: 旧版本的文件不清理，缓存会随发布次数慢慢变大；哪天占用明显了再按版本清理
+    // 新版本发布后，首页换了新的文件名，顺手缓存新文件
     let saving;
     const online = fetch(req).then((r) => {
       if (r.ok) saving = save(r.clone()); // 先复制好：返回给页面的那份会被读走
       return r;
     });
     const saved = () => caches.match(BASE, { ignoreVary: true });
-    e.waitUntil(online.then(() => saving).catch(() => {}));
-    e.respondWith(Promise.race([online.catch(saved), new Promise((ok) => setTimeout(ok, 3000)).then(saved).then((r) => r || online)]));
+    const page = Promise.race([online.catch(saved), new Promise((ok) => setTimeout(ok, 3000)).then(saved).then((r) => r || online)]);
+    e.respondWith(page);
+    // 打开的确实是网上这一版、也存好了，才删旧的：开着的还是旧版时（检查有没有新版本、信号差先用了存好的），它随时可能要用自己的文件
+    e.waitUntil(Promise.all([online, page]).then(async ([r, got]) => {
+      await saving;
+      if (r.ok && got === r && req.mode === "navigate") await clean();
+    }).catch(() => {}));
     return;
   }
   // 带哈希的静态文件永不变，缓存优先；抠图工具、语音模型（public/ 下，文件名带版本或模型名）也走这里，用过一次以后不用网
